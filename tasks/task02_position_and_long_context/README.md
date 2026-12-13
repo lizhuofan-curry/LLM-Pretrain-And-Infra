@@ -1,21 +1,6 @@
-# Task 02 · 位置、访问范围与长上下文
+# 目录迁移提示（旧链接兼容）
 
-> **返回导航**：[README.md](../../README.md) | **打卡时间**：12/14 12:00 ~ 12/17 12:00
+> 本目录已与 `task01_attention_kv_compression` 合并，对齐 Datawhale `hugging-infra` 官方 **Task 1**（Issue #344）。
 
-## 1. 本关要回答的问题
-
-（待补充）
-
-## 2. hugging-infra 对应 Notebook
-
-- `03_RoPE_Tutorial.ipynb`
-- `44_Local_Sliding_and_Sparse_Attention.ipynb`
-- `78_Attention_Access_Pattern_Benchmark.ipynb`
-
-## 3. 学习笔记
-
-（待补充：直觉类比 → 公式与维度流转 → 代码实验 → 核心 Q&A）
-
-## 4. 实验记录
-
-（待补充）
+- **最新页面**：[Task 1 · 注意力表示、位置与访问范围](../task01_attention/README.md)
+- **返回首页**：[README.md](../../README.md)

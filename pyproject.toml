@@ -1,0 +1,25 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "minillm"
+version = "0.1.0"
+description = "Reusable Decoder-only LLM architecture, data pipeline, and training primitives for LLM-Pretrain-And-Infra."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "numpy>=1.26",
+    "torch>=2.2",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/minillm"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

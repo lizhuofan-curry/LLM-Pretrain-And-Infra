@@ -1,20 +1,6 @@
-# Task 04 · SSM 与混合记忆
+# 目录迁移提示（旧链接兼容）
 
-> **返回导航**：[README.md](../../README.md) | **打卡时间**：12/20 12:00 ~ 12/22 12:00
+> 本目录已按 Datawhale `hugging-infra` 官方编号重命名为 **Task 3**（Issue #346）。
 
-## 1. 本关要回答的问题
-
-（待补充）
-
-## 2. hugging-infra 对应 Notebook
-
-- `45_Linear_Attention_and_Recurrent_State.ipynb`
-- `ARCH-HYBRID-MEMORY_Attention_SSM_Hybrid.ipynb`
-
-## 3. 学习笔记
-
-（待补充：直觉类比 → 公式与维度流转 → 代码实验 → 核心 Q&A）
-
-## 4. 实验记录
-
-（待补充）
+- **最新页面**：[Task 3 · SSM 与混合记忆](../task03_hybrid_memory/README.md)
+- **返回首页**：[README.md](../../README.md)
