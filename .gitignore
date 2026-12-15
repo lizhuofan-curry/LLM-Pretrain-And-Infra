@@ -3,7 +3,7 @@
 __pycache__/
 *.py[cod]
 *.egg-info/
-dist/
+/dist/
 build/
 .pytest_cache/
 .ipynb_checkpoints/
@@ -15,8 +15,8 @@ build/
 
 # 数据与运行产物（小型离线测试样本可按需放行，例如 !data/fixtures/）
 data/
-runs/
-checkpoints/
+/runs/
+/checkpoints/
 *.pt
 *.pth
 *.bin
