@@ -13,8 +13,8 @@ build/
 .env
 .env.*
 
-# 数据与运行产物（小型离线测试样本可按需放行，例如 !data/fixtures/）
-data/
+# 数据与运行产物（小型离线测试样本可按需放行，例如 !/data/fixtures/）
+/data/
 /runs/
 /checkpoints/
 *.pt
