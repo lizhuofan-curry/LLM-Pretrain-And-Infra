@@ -83,6 +83,8 @@
   - 3 层 `DecoderStack` 顺序累加测试（`0 + 1 + 2 + 3 = 6`）通过；
   - `TinyLlamaLM`（单次数据层移位，`AdamW` `lr=1e-2`）10 步训练 Loss 从 **`2.680784` 下降至 `0.191238`**。
 
+![实验 1 运行截图](./assets/exp01_llama3_block.jpg)
+
 ### 4.2 实验 2：门禁契约与 24 层深层梯度对比
 
 - **复现命令**：`uv run python tasks/task00_decoder_backbone/exp02_block_stability.py`
@@ -98,3 +100,5 @@
 | **Ref** | `Pre-Norm + RMSNorm + SwiGLU` | `3.061` | `3.6766` | `1.8594` | `1.98` |
 
 - **受控结论**：在 `24` 层深度下，`Post-Norm`（模型 C）的底层与顶层参数梯度几乎完全衰减至 `0`，而所有 `Pre-Norm` 结构（A / B / Ref）的梯度在底层与顶层均保持在 `1.8 ~ 4.0` 的健康尺度；因随机探针尚无独立验证集 Loss，单变量配对门禁（`Ref` vs `C`）按预期给出 `{'decision': 'tune', 'reason': 'paired evidence is incomplete'}`。
+
+![实验 2 运行截图](./assets/exp02_block_stability.png)
