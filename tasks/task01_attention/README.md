@@ -13,7 +13,7 @@
 - **主题 A · KV 表示与压缩**（MHA / GQA / MLA）：固定头维、序列长度、批量、算子与精度，对照 MHA、GQA、MLA 的 KV Cache 字节开销、峰值显存与前向延迟；
 - **主题 B · 位置编码与访问范围**（RoPE / 滑动窗口 / 稀疏访问）：理解 RoPE 相对位置旋转及长上下文外推，对比全因果、局部滑动窗口与稀疏访问模式的计算和显存特性。
 
-> **进度说明**：当前已完成 **§4.1 最小打卡核心内容**（MHA / GQA / MQA、KV Cache、布尔掩码全遮蔽保护与 RoPE 复数旋转代码验证）；**§4.2**（MLA）与 **§4.3**（滑动窗口 / 稀疏注意力）待后续推进。
+> **进度说明**：当前已完成 **§4.1 最小打卡**（MHA / GQA / MQA、KV Cache、布尔掩码全遮蔽保护与 RoPE 复数旋转）及 **§4.2 潜在注意力 MLA**（字节账本与单头内容分支重建 vs 矩阵吸收等价验证）；**§4.3**（滑动窗口 / 稀疏注意力）进行中。
 
 ---
 
@@ -22,13 +22,13 @@
 ### 主题 A：KV 表示与压缩
 
 - `04_Attention_MHA_GQA.ipynb`（已完成）
-- `ARCH-MLA_Multihead_Latent_Attention.ipynb`（待学习）
+- `ARCH-MLA_Multihead_Latent_Attention.ipynb`（已完成）
 - `71_MLA_KV_Cache_Architecture_Benchmark.ipynb`（待学习）
 
 ### 主题 B：位置编码与访问范围
 
 - `03_RoPE_Tutorial.ipynb`（已完成）
-- `44_Local_Sliding_and_Sparse_Attention.ipynb`（待学习）
+- `44_Local_Sliding_and_Sparse_Attention.ipynb`（进行中）
 - `78_Attention_Access_Pattern_Benchmark.ipynb`（待学习）
 
 ---
@@ -120,6 +120,28 @@ $$
 
 - **长度外推与扩展路线**：训练长度之外继续沿用原映射会出现未见相位组合，仅调大 `max_position_embeddings` 不能保证长文本质量。常见路线包括调整基频 `theta`、位置插值（PI，如位置除以缩放因子 `s` 将新位置压回训练区间，代价是相邻相位间距被压缩）、频率相关缩放（如 NTK / YaRN）以及长文本继续训练，且均需同时在短文本与目标长文本上重新评测。
 
+### 3.6 多头潜在注意力（MLA，§4.2 · Q5 & Q6）
+
+- **设计动机**：所有注意力的 `K` 与 `V` 均由同一隐藏状态 `x_t` 投影生成，多头表示存在低秩冗余。相较于 GQA 通过共享 KV 头直接减少头数，MLA 将历史内容状态压缩为低维潜在向量 `c_t`（`latent_dim`）并单独保留少量 RoPE 位置分量 `k_t^R`（`rope_dim`），在显著降低推理 KV Cache 的同时保留各头独立的投影视角（主要优化对象为动态 **KV Cache 显存** 而非静态模型参数）。
+- **解耦 RoPE（内容线 + 位置线）**：若对解压后的键 $k_i = c_i W_{UK}$ 施加位置相关旋转矩阵 $R_i$，则点积中会出现 $q_t R_i^T W_{UK}^T c_i^T$，由于 $R_i^T$ 随历史位置 `i` 变化且矩阵乘法不满足交换律，$W_{UK}^T$ 无法与 $q_t$ 合并。MLA 将查询与键拆分为无位置旋转的内容段 `nope` 与带 RoPE 的位置段 `rope`，利用拼接向量内积的可加性计算总分：
+
+$$
+s_{t,i} = \underbrace{(q_t^C W_{UK}^T)\, c_i^T}_{\text{内容线：可矩阵吸收}} + \underbrace{q_t^R (k_i^R)^T}_{\text{位置线：已预计算 RoPE}}
+$$
+
+- **矩阵吸收与维度推导**（单头示例：`T = 1000`、`d_latent = 32`、`d_v = 64`、`D = 128`）：
+  - **重建路径**：先展开 $V = C W_{UV}$（`[1000, 32] @ [32, 64]` → `[1000, 64]`），再算 $P_t V$（`[1, 1000] @ [1000, 64]` → `[1, 64]`）与 $\text{out}_t W_O$（`[1, 64] @ [64, 128]` → `[1, 128]`）。
+  - **矩阵吸收路径**：利用结合律改写为 $(P_t C)(W_{UV} W_O)$——先算 $P_t C$（`[1, 1000] @ [1000, 32]` → `[1, 32]`）消去长度维 `T`，再乘可提前合并的固定权重 $W_{UV} W_O$（`[32, 128]`）得到 `[1, 128]`，全程不物化带 `T` 维的完整 `V`。
+- **单 token 缓存字节对照**（`ARCH-MLA` 默认配置：`H = 16, H_kv = 4, d_h = 64, d_latent = 256, d_rope = 32, b = 2`）：
+
+| 表示模式 | 保存元素公式 | 单 token 元素数 | 单 token 字节数 | 相对 MHA 比例 |
+| :--- | :--- | :---: | :---: | :---: |
+| **MHA** | `2 × H × d_h` | `2048` | `4096 B` | `100%` |
+| **GQA** | `2 × H_kv × d_h` | `512` | `1024 B` | `25.00%` |
+| **MLA** | `d_latent + d_rope` | `288` | `576 B` | `14.06%` |
+
+- **工程权衡提示**：`ARCH-MLA` 的 PyTorch GPU 实验（Step 5.4）表明，吸收路径虽降低了部分峰值显存，但未做算子融合时耗时可能高于重建路径，因此存储大小、数值等价性与实际延迟须分别测量。
+
 ---
 
 ## 4. 本仓手写源码对照与实测验证（CPU 离线）
@@ -130,6 +152,7 @@ $$
 | :--- | :--- | :--- | :---: |
 | 注意力组件 | [`src/minillm/model/attention.py`](../../src/minillm/model/attention.py) | 实现 `repeat_kv`、`build_bool_causal_mask` 与 `GroupedQueryAttention`；对齐布尔掩码（`True` 允许）、全遮蔽行防 `NaN` 保护及未扩展 `H_kv` 缓存存档 | `6ebcfd0` |
 | 旋转位置编码 | [`src/minillm/model/rope.py`](../../src/minillm/model/rope.py) | 实现 `precompute_freqs_cis`、`reshape_for_broadcast` 与 `apply_rotary_emb`；内部升 `FP32` 复数旋转后恢复原 `dtype`，兼容 GQA（`H_q != H_kv`） | `944dede` |
+| MLA 潜在注意力 | [`src/minillm/model/mla.py`](../../src/minillm/model/mla.py) | 实现 MHA / GQA / MLA 单 token 缓存字节账本 `cache_bytes_per_token`，及单头内容分支重建 vs 矩阵吸收等价类 `SingleHeadMLAContent` | `2ce04d6` |
 
 ### 4.2 实测验证记录与结论边界
 
@@ -143,4 +166,11 @@ $$
   - 复现命令：`uv run python src/minillm/model/rope.py`
   - 实测输出：`✅ RoPE 验证全部通过！dot(1,3)=2.079454, dot(5,7)=2.079454（相对距离均为 2）`
   - 覆盖项：频率表 `[S, D/2]` 形状与位置 `0` 恒等、旋转保模长、相对位置平移不变性（`dot(1, 3) == dot(5, 7)`）、GQA（`H_q = 4, H_kv = 2`）与 `FP16` 精度保持、奇数 `head_dim` 拦截。
-- **结论边界**：上述验证仅覆盖 CPU 离线小规模功能与数值契约，**不包含** CUDA 真实峰值显存、吞吐延迟基准及独立验证集质量评测（后续拟在远程 RTX 5060 与 §4.2 / §4.3 扩展实验中补充）。
+- **验证 3 · MLA 字节账本与矩阵吸收数值等价（最简机制版）**：
+  - 复现命令：`uv run python src/minillm/model/mla.py`
+  - 固定参数：字节账本 `H = 16, H_kv = 4, d_h = 64, d_latent = 256, d_rope = 32, b = 2`；等价验证 `B = 2, T = 16, D = 128, d_latent = 32, d_h = 64, FP32`（随机种子 `42`）。
+  - 实测输出：`✅ MLA 验证通过！单 token 缓存字节: MHA=4096, GQA=1024, MLA=576 | 重建 vs 吸收 max_diff=1.34e-07`
+  - 覆盖范围说明：本脚本聚焦机制最简验证（未包含输入降维 `W_DKV` + `RMSNorm`、多头并行解耦 RoPE、Query 低秩压缩及融合 CUDA 算子；完整多头解耦版留待复现 DeepSeek 时实现）。
+- **结论边界**：上述验证仅覆盖 CPU 离线小规模功能与数值契约，**不包含** CUDA 真实峰值显存、吞吐延迟基准及独立验证集质量评测（§4.3 滑动窗口 / 稀疏注意力待补）。
+
+![mla_verify](./assets/mla_verify.png)
