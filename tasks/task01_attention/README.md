@@ -13,7 +13,7 @@
 - **主题 A · KV 表示与压缩**（MHA / GQA / MLA）：固定头维、序列长度、批量、算子与精度，对照 MHA、GQA、MLA 的 KV Cache 字节开销、峰值显存与前向延迟；
 - **主题 B · 位置编码与访问范围**（RoPE / 滑动窗口 / 稀疏访问）：理解 RoPE 相对位置旋转及长上下文外推，对比全因果、局部滑动窗口与稀疏访问模式的计算和显存特性。
 
-> **进度说明**：当前已完成 **§4.1 最小打卡**（MHA / GQA / MQA、KV Cache、布尔掩码全遮蔽保护与 RoPE 复数旋转）及 **§4.2 潜在注意力 MLA**（字节账本与单头内容分支重建 vs 矩阵吸收等价验证）；**§4.3**（滑动窗口 / 稀疏注意力）进行中。
+> **进度说明**：当前已完成 **§4.1 最小打卡**（MHA / GQA / MQA、KV Cache、布尔掩码全遮蔽保护与 RoPE 复数旋转）、**§4.2 潜在注意力 MLA**（字节账本与单头内容分支重建 vs 矩阵吸收等价验证）及 **§4.3 局部滑动窗口与稀疏注意力**（滑窗与规则块稀疏掩码、连接账本、传播层数与窗口外零泄露验证），Task 1 全部核心任务已完成。
 
 ---
 
@@ -23,17 +23,17 @@
 
 - `04_Attention_MHA_GQA.ipynb`（已完成）
 - `ARCH-MLA_Multihead_Latent_Attention.ipynb`（已完成）
-- `71_MLA_KV_Cache_Architecture_Benchmark.ipynb`（待学习）
+- `71_MLA_KV_Cache_Architecture_Benchmark.ipynb`（后续 GPU 基准选修）
 
 ### 主题 B：位置编码与访问范围
 
 - `03_RoPE_Tutorial.ipynb`（已完成）
-- `44_Local_Sliding_and_Sparse_Attention.ipynb`（进行中）
-- `78_Attention_Access_Pattern_Benchmark.ipynb`（待学习）
+- `44_Local_Sliding_and_Sparse_Attention.ipynb`（已完成）
+- `78_Attention_Access_Pattern_Benchmark.ipynb`（后续 GPU 基准选修）
 
 ---
 
-## 3. 学习笔记（§4.1 最小打卡部分）
+## 3. 学习笔记
 
 ### 3.1 数据流总览与维度流转
 
@@ -123,7 +123,7 @@ $$
 ### 3.6 多头潜在注意力（MLA，§4.2 · Q5 & Q6）
 
 - **设计动机**：所有注意力的 `K` 与 `V` 均由同一隐藏状态 `x_t` 投影生成，多头表示存在低秩冗余。相较于 GQA 通过共享 KV 头直接减少头数，MLA 将历史内容状态压缩为低维潜在向量 `c_t`（`latent_dim`）并单独保留少量 RoPE 位置分量 `k_t^R`（`rope_dim`），在显著降低推理 KV Cache 的同时保留各头独立的投影视角（主要优化对象为动态 **KV Cache 显存** 而非静态模型参数）。
-- **解耦 RoPE（内容线 + 位置线）**：若对解压后的键 $k_i = c_i W_{UK}$ 施加位置相关旋转矩阵 $R_i$，则点积中会出现 $q_t R_i^T W_{UK}^T c_i^T$，由于 $R_i^T$ 随历史位置 `i` 变化且矩阵乘法不满足交换律，$W_{UK}^T$ 无法与 $q_t$ 合并。MLA 将查询与键拆分为无位置旋转的内容段 `nope` 与带 RoPE 的位置段 `rope`，利用拼接向量内积的可加性计算总分：
+- **解耦 RoPE**（内容线 + 位置线）：若对解压后的键 $k_i = c_i W_{UK}$ 施加位置相关旋转矩阵 $R_i$，则点积中会出现 $q_t R_i^T W_{UK}^T c_i^T$，由于 $R_i^T$ 随历史位置 `i` 变化且矩阵乘法不满足交换律，$W_{UK}^T$ 无法与 $q_t$ 合并。MLA 将查询与键拆分为无位置旋转的内容段 `nope` 与带 RoPE 的位置段 `rope`，利用拼接向量内积的可加性计算总分：
 
 $$
 s_{t,i} = \underbrace{(q_t^C W_{UK}^T)\, c_i^T}_{\text{内容线：可矩阵吸收}} + \underbrace{q_t^R (k_i^R)^T}_{\text{位置线：已预计算 RoPE}}
@@ -142,6 +142,30 @@ $$
 
 - **工程权衡提示**：`ARCH-MLA` 的 PyTorch GPU 实验（Step 5.4）表明，吸收路径虽降低了部分峰值显存，但未做算子融合时耗时可能高于重建路径，因此存储大小、数值等价性与实际延迟须分别测量。
 
+### 3.7 局部滑动窗口与稀疏注意力（§4.3 · Q7 & Q8）
+
+- **访问范围 vs KV 表示**：MHA / GQA / MLA 解决的是“每个历史词元怎么存”，而局部滑动窗口与稀疏注意力解决的是“每个查询允许看哪些历史词元”，二者正交可组合。
+- **三种访问模式对比**：
+
+| 访问模式 | 单层直接可见范围 | 理论连接复杂度 | 远程信息到达方式 | 代表设计 / 模型 |
+| :--- | :--- | :---: | :--- | :--- |
+| **稠密因果注意力** | 全部历史位置 `0..q` | `O(L²)` | 单层一步直达 | 标准 Transformer、LLaMA |
+| **局部滑动窗口** | 最近 `w` 个位置（含自身） | `O(L · w)` | 依赖多层逐层接力 | Mistral 7B、Gemma 2（交替滑窗+全注意） |
+| **规则块 / 动态稀疏** | 局部近邻块 + 少量远程捷径块 | 取决于激活块数 | 远程命中时一步直达 | BigBird / Longformer（规则）、DeepSeek NSA / MoBA（动态） |
+
+- **多层局部滑窗感受野与传播层数**：单层窗口大小为 `w` 时，每个 token 最多向前多看 `w - 1` 步；堆叠多层后信息逐层向后传递，距离为 `d` 的两个位置完成信息传递至少需要：
+
+$$
+N_{\text{layers}} = \left\lceil \frac{d}{w - 1} \right\rceil \quad (d > 0,\; w > 1)
+$$
+
+当 `d = 0` 时需要 `0` 层；当 `w = 1` 且 `d > 0` 时每层仅看自身，信息无法跨位置传播（返回 $\infty$）。
+
+- **规则块稀疏与动态稀疏的区别**：
+  - **规则块稀疏**（如 BigBird、Longformer）：按固定规则划分 `block_size × block_size` 块（对齐 GPU 矩阵计算粒度），组合局部近邻块、全局锚点块（Attention Sink 块 `0`）与跨步/随机远程块；当序列长度 `L` 不能被 `block_size` 整除时，末尾块按 `min((b + 1) * block_size, L)` 截断；Decoder-only 场景下最终必须与下三角因果掩码按位与，防止对角块右上角或未来块泄露未来信息。
+  - **动态稀疏**（如 DeepSeek NSA、MoBA）：并非先固定规则再临时改位置，而是独立路线——先将历史 Key 分块压缩为“块级目录向量”，由当前 Query 动态计算与各目录块的相关性并取 `Top-K` 块，再将结果与局部滑窗、全局压缩分支融合。
+- **工程反直觉结论**（显式掩码 ≠ 稀疏加速）：根据 `44_Local_Sliding_and_Sparse_Attention.ipynb` 的 GPU 基准结果，在通用 `F.scaled_dot_product_attention`（SDPA）上直接传入显式 `[L, L]` 布尔掩码，在 `L = 2048` 时反而比标准因果路径慢约 `3.52×`、峰值显存从 `14.06 MB` 升至 `22.00 MB`。原因在于通用路径仍会分配并扫描完整 `[L, L]` 掩码张量；要将理论连接数减少转化为真实提速，必须配合专用块稀疏内核（如 FlashAttention 滑窗内核、Triton 块稀疏内核或 PyTorch FlexAttention）。
+
 ---
 
 ## 4. 本仓手写源码对照与实测验证（CPU 离线）
@@ -153,6 +177,7 @@ $$
 | 注意力组件 | [`src/minillm/model/attention.py`](../../src/minillm/model/attention.py) | 实现 `repeat_kv`、`build_bool_causal_mask` 与 `GroupedQueryAttention`；对齐布尔掩码（`True` 允许）、全遮蔽行防 `NaN` 保护及未扩展 `H_kv` 缓存存档 | `6ebcfd0` |
 | 旋转位置编码 | [`src/minillm/model/rope.py`](../../src/minillm/model/rope.py) | 实现 `precompute_freqs_cis`、`reshape_for_broadcast` 与 `apply_rotary_emb`；内部升 `FP32` 复数旋转后恢复原 `dtype`，兼容 GQA（`H_q != H_kv`） | `944dede` |
 | MLA 潜在注意力 | [`src/minillm/model/mla.py`](../../src/minillm/model/mla.py) | 实现 MHA / GQA / MLA 单 token 缓存字节账本 `cache_bytes_per_token`，及单头内容分支重建 vs 矩阵吸收等价类 `SingleHeadMLAContent` | `2ce04d6` |
+| 滑窗与稀疏注意力 | [`src/minillm/model/sparse_attention.py`](../../src/minillm/model/sparse_attention.py) | 实现 `build_local_causal_mask`、`build_block_sparse_mask`（含奇数截断与因果过滤）、`summarize_access`、`min_local_propagation_layers` 及 `SparseMaskAttention` | `5c098ac` |
 
 ### 4.2 实测验证记录与结论边界
 
@@ -166,11 +191,18 @@ $$
   - 复现命令：`uv run python src/minillm/model/rope.py`
   - 实测输出：`✅ RoPE 验证全部通过！dot(1,3)=2.079454, dot(5,7)=2.079454（相对距离均为 2）`
   - 覆盖项：频率表 `[S, D/2]` 形状与位置 `0` 恒等、旋转保模长、相对位置平移不变性（`dot(1, 3) == dot(5, 7)`）、GQA（`H_q = 4, H_kv = 2`）与 `FP16` 精度保持、奇数 `head_dim` 拦截。
-- **验证 3 · MLA 字节账本与矩阵吸收数值等价（最简机制版）**：
+- **验证 3 · MLA 字节账本与矩阵吸收数值等价**（最简机制版）：
   - 复现命令：`uv run python src/minillm/model/mla.py`
   - 固定参数：字节账本 `H = 16, H_kv = 4, d_h = 64, d_latent = 256, d_rope = 32, b = 2`；等价验证 `B = 2, T = 16, D = 128, d_latent = 32, d_h = 64, FP32`（随机种子 `42`）。
   - 实测输出：`✅ MLA 验证通过！单 token 缓存字节: MHA=4096, GQA=1024, MLA=576 | 重建 vs 吸收 max_diff=1.34e-07`
   - 覆盖范围说明：本脚本聚焦机制最简验证（未包含输入降维 `W_DKV` + `RMSNorm`、多头并行解耦 RoPE、Query 低秩压缩及融合 CUDA 算子；完整多头解耦版留待复现 DeepSeek 时实现）。
-- **结论边界**：上述验证仅覆盖 CPU 离线小规模功能与数值契约，**不包含** CUDA 真实峰值显存、吞吐延迟基准及独立验证集质量评测（§4.3 滑动窗口 / 稀疏注意力待补）。
+- **验证 4 · 局部滑动窗口与规则块稀疏掩码、连接账本与窗口外零泄露**：
+  - 复现命令：`uv run python src/minillm/model/sparse_attention.py`
+  - 固定参数：连接账本 `L = 8`（稠密 vs 滑窗 `w = 3` vs 块稀疏 `block_size = 2`）；奇数截断 `L = 7, block_size = 2`；前向扰动验证 `B = 2, L = 6, D = 16, H = 4, w = 3, FP32`（随机种子 `42`）。
+  - 实测输出：`✅ 稀疏注意力验证通过！L=8 允许连接数: 稠密=36(56.2%), 滑窗w=3=21(32.8%), 块稀疏=20(31.2%) | 窗口外扰动 diff=0.0e+00`
+  - 覆盖项：局部滑窗因果与边界校验、块稀疏奇数长度截断与未来块拦截、三模式连接账本统计、跨层传播层数（含 `d = 0` 与 `w = 1` 不可达）以及修改窗口外 token 对目标位置输出的零泄露验证。
+- **结论边界**：上述验证覆盖 CPU 离线机制与数值契约，**不包含** CUDA 专用稀疏 Kernel 实测延迟、真实峰值显存及长上下文任务质量评测（对应 `71` / `78` 号 GPU Benchmark Notebook）。
 
 ![mla_verify](./assets/mla_verify.png)
+
+![sparse_attention_verify](./assets/sparse_attention_verify.png)

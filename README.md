@@ -34,7 +34,7 @@
 | :---: | :---: | :--- | :--- | :---: |
 | **前置任务** | `12-12 20:00` | MHA/GQA/MLA、ReLU/GELU/SwiGLU、五步训练闭环 | [Issue #353](https://github.com/datawhalechina/hugging-infra/issues/353) | ✅ 已完成 |
 | **Task 0** | `12-14 12:00` | 解码器主干与训练起点（Next-Token、因果掩码、残差与 RMSNorm） | [task00](./tasks/task00_decoder_backbone/README.md) · [Issue #343](https://github.com/datawhalechina/hugging-infra/issues/343) | ✅ 已完成 |
-| **Task 1** | `12-16 12:00` | 注意力表示、位置与访问范围（MHA / GQA / MLA、RoPE、滑动/稀疏访问） | [task01](./tasks/task01_attention/README.md) · [Issue #344](https://github.com/datawhalechina/hugging-infra/issues/344) | ✅ 4.1 + 4.2 已打卡（4.3 进行中） |
+| **Task 1** | `12-16 12:00` | 注意力表示、位置与访问范围（MHA / GQA / MLA、RoPE、滑动/稀疏访问） | [task01](./tasks/task01_attention/README.md) · [Issue #344](https://github.com/datawhalechina/hugging-infra/issues/344) | ✅ 已完成 |
 | **Task 2** | `12-19 12:00` | 前馈网络、专家容量与稀疏计算（SwiGLU / MoE 路由与负载均衡） | [task02](./tasks/task02_moe/README.md) · [Issue #345](https://github.com/datawhalechina/hugging-infra/issues/345) | ✅ 4.1 已打卡（4.2/4.3 待补） |
 | **Task 3** | `12-21 12:00` | SSM 与混合记忆（Mamba / 线性注意力 / Hybrid） | [task03](./tasks/task03_hybrid_memory/README.md) · [Issue #346](https://github.com/datawhalechina/hugging-infra/issues/346) | ✅ 4.1 已打卡（4.2/4.3 待补） |
 | **Task 4** | 待公布 | Transformer 局部反向与保存状态 | [task04](./tasks/task04_backward/README.md) · [Issue #347](https://github.com/datawhalechina/hugging-infra/issues/347) | 🔄 进行中 |
